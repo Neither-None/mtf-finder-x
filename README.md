@@ -1,0 +1,141 @@
+# mtf-finder-x
+
+**X（Twitter）「关注关系滚雪球」爬虫 · GraphQL 接口版 · 自带网页面板**
+
+从少量种子账号出发，沿着「谁关注了谁」做广度优先遍历，抓取公开简介里的年龄、身高、体重、精神疾病自述，并统计关键词。
+
+> 仅用于个人数据整理，只抓公开信息。请遵守平台条款、控制频率。
+
+---
+
+## 中文说明
+
+### 原理
+
+```
+种子账号（你关注的 / 搜索到的）
+      │  GraphQL: Following(userId, cursor)
+      ▼
+   一批账号 ──► 中文 + 简介像药娘 ? 入队继续扩展
+                        │
+                        ▼
+                  滚雪球直到队列空
+```
+
+- 调用 X 网页端自己的 GraphQL 接口（`UserByScreenName` / `Following`）
+- 请求在你本机浏览器上下文里发出，自动带上登录态
+- 每抓到一个账号就落盘，可断点续跑
+
+### 安装
+
+需要 **Python 3.9+** 和 **Playwright**：
+
+```bash
+git clone https://github.com/<you>/mtf-finder-x.git
+cd mtf-finder-x
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m playwright install chromium
+```
+
+### 准备 cookie
+
+1. 浏览器登录 <https://x.com>
+2. `F12` → **Application** → **Cookies** → `https://x.com`
+3. 复制 `auth_token` 和 `ct0`：
+
+```json
+{
+  "auth_token": "...",
+  "ct0": "..."
+}
+```
+
+4. 保存为 `cookies/x.json`
+
+### 使用
+
+```bash
+python run_panel.py                                  # 面板：http://127.0.0.1:8788
+python run_x.py --cookie cookies/x.json --pages 2    # 命令行
+python run_x.py --pages 2 --max-expand 300
+```
+
+参数：`--pages` 每个账号翻几页关注；`--max-expand` 最多扩展多少个账号；`--no-headless` 显示浏览器窗口。
+
+### 输出
+
+| 文件 | 内容 |
+|---|---|
+| `data/x_users.jsonl` | 原始数据 |
+| `data/x_report.txt` | 统计报告 |
+| `data/x_report.csv` | 逐人明细 |
+
+### 已知限制
+
+- X 的 GraphQL `queryId` 会随前端发版轮换，失效时接口返回 404（改 `config.py` 里的 ID）
+- 只能看到**公开**的关注列表
+- 简介是自述信息，统计只能看趋势
+
+---
+
+## English
+
+**X (Twitter) "following-graph snowball" scraper — GraphQL API, with a web panel.**
+
+Starts from a few seed accounts and walks the follow graph breadth-first, collecting public bio info (age / height / weight / mental-health mentions) plus keyword stats.
+
+> For personal data organization only. Public information only. Respect platform terms and rate limits.
+
+### How it works
+
+```
+seed accounts
+      │  GraphQL: Following(userId, cursor)
+      ▼
+  batch ──► Chinese bio + looks like mtf ? enqueue and expand
+                    │
+                    ▼
+              snowball until the queue is empty
+```
+
+- Calls the same GraphQL endpoints the X web app uses
+- Requests run inside a real browser context, so your session signs them
+- Every account is persisted as it is found — resumable
+
+### Install
+
+Requires **Python 3.9+** and **Playwright**:
+
+```bash
+git clone https://github.com/<you>/mtf-finder-x.git
+cd mtf-finder-x
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python -m playwright install chromium
+```
+
+### Cookies
+
+Log in at <https://x.com>, open DevTools → **Application → Cookies → https://x.com**, copy `auth_token` and `ct0` into `cookies/x.json`.
+
+### Usage
+
+```bash
+python run_panel.py                                 # panel at http://127.0.0.1:8788
+python run_x.py --cookie cookies/x.json --pages 2
+```
+
+### Output
+
+`data/x_users.jsonl`, `data/x_report.txt`, `data/x_report.csv`
+
+### Limitations
+
+- GraphQL `queryId`s rotate with X releases (update `config.py` if you get 404s)
+- Only **public** following lists are visible
+- Bios are self-reported; treat numbers as trends
+
+---
+
+MIT License

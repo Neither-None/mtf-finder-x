@@ -1,0 +1,15 @@
+# -*- coding: utf-8 -*-
+"""X 抓取入口"""
+import argparse
+from scrapers.x_crawl import crawl
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cookie", default="cookies/x.json")
+    ap.add_argument("--pages", type=int, default=2)
+    ap.add_argument("--max-expand", type=int, default=300)
+    ap.add_argument("--browser-path", default=None)
+    ap.add_argument("--no-headless", action="store_true")
+    a = ap.parse_args()
+    crawl(a.cookie, pages=a.pages, max_expand=a.max_expand,
+          headless=not a.no_headless, browser_path=a.browser_path)

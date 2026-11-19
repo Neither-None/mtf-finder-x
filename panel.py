@@ -1,0 +1,266 @@
+# -*- coding: utf-8 -*-
+"""网页控制面板：X / 抖音 两套爬虫的启动、停止、状态、报告
+
+    python run_panel.py           # http://127.0.0.1:8788
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections import Counter
+
+import http.server
+
+from config import DATA, ROOT
+from scrapers.analyze import analyze, is_yaoniang, render_text
+from scrapers.store import Store
+
+PORT = 8788
+
+SOURCES = {
+    "x": {"label": "X / Twitter", "script": "run_x.py", "store": os.path.join(DATA, "x_users.jsonl"),
+          "report": os.path.join(DATA, "x_report.txt"), "cookie": "cookies/x.json"},
+}
+
+_state = {k: {"proc": None, "log": os.path.join(DATA, "crawl_%s.log" % k)} for k in SOURCES}
+_lock = threading.Lock()
+_report_state = {k: {"last": "-", "busy": False} for k in SOURCES}
+
+
+def _store(key):
+    return Store(SOURCES[key]["store"])
+
+
+def stats(key):
+    st = _store(key)
+    users = st.load()
+    s = analyze(users)
+    s["platform"] = key
+    s["label"] = SOURCES[key]["label"]
+    s["running"] = _is_running(key)
+    s["last_report"] = _report_state[key]["last"]
+    tail = []
+    try:
+        with open(_state[key]["log"], encoding="utf-8", errors="replace") as f:
+            tail = [l.rstrip() for l in f.readlines()[-10:]]
+    except Exception:
+        pass
+    s["log"] = tail
+    return s
+
+
+def _is_running(key):
+    p = _state[key]["proc"]
+    return bool(p and p.poll() is None)
+
+
+def start(key):
+    with _lock:
+        if _is_running(key):
+            return "已经在运行"
+        ck = os.path.join(ROOT, SOURCES[key]["cookie"])
+        if not os.path.exists(ck):
+            return "缺少 cookie 文件：%s（见 README）" % SOURCES[key]["cookie"]
+        log = open(_state[key]["log"], "a", encoding="utf-8")
+        log.write("\n=== 启动 %s %s ===\n" % (key, time.strftime("%Y-%m-%d %H:%M:%S")))
+        log.flush()
+        proc = subprocess.Popen(
+            [sys.executable, SOURCES[key]["script"], "--cookie", SOURCES[key]["cookie"]],
+            cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        _state[key]["proc"] = proc
+        return "已启动（pid %d）" % proc.pid
+
+
+def stop(key):
+    with _lock:
+        p = _state[key]["proc"]
+        if not p or p.poll() is not None:
+            return "没有在运行"
+        try:
+            os.killpg(os.getpgid(p.pid), signal.SIGTERM)
+        except Exception:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        return "已停止"
+
+
+def make_report(key):
+    if _report_state[key]["busy"]:
+        return "正在生成"
+    _report_state[key]["busy"] = True
+
+    def work():
+        try:
+            store = _store(key)
+            users = store.load()
+            s = analyze(users)
+            title = "X 中文药娘账号统计" if key == "x" else "抖音关注分类结果"
+            text = render_text(s, users, title=title)
+            path = SOURCES[key]["report"]
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            # csv
+            import csv
+            csv_path = path.replace(".txt", ".csv")
+            from scrapers.analyze import parse_profile
+            rows = []
+            for u in users.values():
+                if not is_yaoniang(u):
+                    continue
+                bio = u.get("bio") or u.get("signature") or ""
+                info = parse_profile(bio)
+                low = bio.lower()
+                from config import MENTAL
+                mental = [lab for lab, kws in MENTAL if any(k in low for k in kws)]
+                rows.append({
+                    "screen_name": u.get("screen_name", ""),
+                    "name": u.get("name", ""),
+                    "followers": u.get("followers", 0),
+                    "age": info.get("年龄", ""),
+                    "height_cm": info.get("身高", ""),
+                    "weight_kg": info.get("体重", ""),
+                    "mental": ";".join(mental),
+                    "bio": bio.replace("\n", " "),
+                })
+            if rows:
+                with open(csv_path, "w", encoding="utf-8-sig", newline="") as f:
+                    w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+                    w.writeheader()
+                    w.writerows(rows)
+            _report_state[key]["last"] = time.strftime("%H:%M:%S")
+        except Exception as e:
+            _report_state[key]["last"] = "失败: %s" % str(e)[:40]
+        finally:
+            _report_state[key]["busy"] = False
+
+    threading.Thread(target=work, daemon=True).start()
+    return "开始生成报告"
+
+
+HTML = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>社媒抓取面板</title>
+<style>
+:root{--bg:#0b0f16;--card:#141b26;--line:#233044;--fg:#e8eef7;--mut:#8fa0b8;--blue:#5BCEFA;--pink:#F5A9B8;--ok:#35d07f;--bad:#ff6b6b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,"Noto Sans SC",sans-serif;padding:14px}
+h1{font-size:17px;margin:0 0 12px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tab{flex:1;text-align:center;padding:10px;border-radius:10px;background:#141b26;border:1px solid var(--line);color:var(--mut);font-size:14px}
+.tab.on{background:#1b2a3d;color:var(--fg);border-color:#2f5f8a}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;flex:1;min-width:110px}
+.k{font-size:12px;color:var(--mut)}.v{font-size:25px;font-weight:600;margin-top:4px}
+.v.blue{color:var(--blue)}
+.btn{flex:1;padding:12px;border-radius:12px;border:1px solid var(--line);background:#1b2534;color:var(--fg);font-size:14px;font-weight:600}
+.btn.start{border-color:#2f7d55;background:#12351f;color:#7fe3ab}
+.btn.stop{border-color:#7d2f2f;background:#351212;color:#ff9c9c}
+.dot{display:inline-block;width:9px;height:9px;border-radius:5px;margin-right:6px}
+.bars{display:flex;align-items:flex-end;gap:3px;height:80px;margin-top:8px}
+.bar{flex:1;background:linear-gradient(180deg,var(--blue),#2b6f92);border-radius:3px 3px 0 0;min-height:2px}
+.barlbl{font-size:9px;color:var(--mut);text-align:center;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:13px}td{padding:3px 0;border-bottom:1px solid #1b2534;color:var(--mut)}
+td:last-child{text-align:right;color:var(--fg)}
+pre{background:#0e1420;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:11px;line-height:1.5;overflow:auto;max-height:160px;color:#9fb2c9;white-space:pre-wrap}
+</style></head><body>
+<h1>社媒抓取面板</h1>
+<div class="tabs">
+  <div class="tab on" id="tab-x" onclick="pick('x')">X / Twitter</div>
+</div>
+<div class="row">
+  <div class="card"><div class="k">状态</div><div class="v" id="st" style="font-size:18px">-</div></div>
+  <div class="card"><div class="k">总账号</div><div class="v" id="total">-</div></div>
+  <div class="card"><div class="k">药娘</div><div class="v blue" id="yn">-</div></div>
+</div>
+<div class="row">
+  <button class="btn start" onclick="ctl('start')">开始抓取</button>
+  <button class="btn stop" onclick="ctl('stop')">停止</button>
+  <button class="btn" onclick="ctl('report')">生成报告</button>
+</div>
+<div class="row">
+  <div class="card"><div class="k">年龄中位</div><div class="v" id="amed">-</div></div>
+  <div class="card"><div class="k">体重中位</div><div class="v" id="wmed">-</div></div>
+  <div class="card"><div class="k">身高中位</div><div class="v" id="hmed">-</div></div>
+</div>
+<div class="card" style="margin-bottom:10px"><div class="k">年龄分布</div><div class="bars" id="bars"></div><div id="barlbls" style="display:flex;gap:3px"></div></div>
+<div class="row">
+  <div class="card"><div class="k">数据样本</div><div id="body" style="font-size:13px;line-height:1.8;margin-top:6px"></div></div>
+  <div class="card"><div class="k">精神疾病自述</div><div id="mental" style="font-size:13px;line-height:1.8;margin-top:6px"></div></div>
+</div>
+<div class="card" style="margin-bottom:10px"><div class="k">关键词命中</div><table id="kw"></table></div>
+<div class="card"><div class="k">最近日志 <span id="lastrep" style="float:right"></span></div><pre id="log"></pre></div>
+<script>
+let cur='x';
+function pick(k){cur=k;document.querySelectorAll('.tab').forEach(e=>e.classList.remove('on'));document.getElementById('tab-'+k).classList.add('on');load();}
+async function ctl(a){const r=await fetch('/api/'+a+'?src='+cur,{method:'POST'});alert(await r.text());load();}
+const set=(id,v)=>document.getElementById(id).textContent=v;
+async function load(){
+  try{
+    const d=await (await fetch('/api/stats?src='+cur)).json();
+    document.getElementById('st').innerHTML='<span class="dot" style="background:'+(d.running?'var(--ok)':'var(--bad)')+'"></span>'+(d.running?'运行中':'已停止');
+    set('total',d.total);set('yn',d.yaoniang);
+    set('amed',d.age_med+' 岁');set('wmed',d.w_med+' kg');set('hmed',d.h_med+' cm');
+    set('lastrep','报告：'+(d.last_report||'-'));
+    const dist=d.age_dist||{},ks=Object.keys(dist),mx=Math.max(1,...ks.map(k=>dist[k]));
+    document.getElementById('bars').innerHTML=ks.map(k=>'<div class="bar" style="height:'+Math.max(2,dist[k]/mx*76)+'px" title="'+k+'岁 '+dist[k]+'人"></div>').join('');
+    document.getElementById('barlbls').innerHTML=ks.map(k=>'<div class="barlbl" style="flex:1">'+k+'</div>').join('');
+    document.getElementById('body').innerHTML='年龄 '+d.age_n+' 样本 · '+d.age_min+'-'+d.age_max+' 岁 · 中位 '+d.age_med+'<br>体重 '+d.w_n+' 样本 · 中位 '+d.w_med+'kg<br>身高 '+d.h_n+' 样本 · 中位 '+d.h_med+'cm';
+    document.getElementById('mental').innerHTML=Object.entries(d.mental||{}).map(([k,v])=>k+' <b style="float:right;color:var(--fg)">'+v+'</b>').join('<br>');
+    document.getElementById('kw').innerHTML=Object.entries(d.keywords||{}).slice(0,14).map(([k,v])=>'<tr><td>'+k+'</td><td>'+v+'</td></tr>').join('');
+    document.getElementById('log').textContent=(d.log||[]).join('\\n');
+  }catch(e){set('st','连接失败');}
+}
+load();setInterval(load,4000);
+</script></body></html>"""
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def _send(self, code, body, ctype="text/html; charset=utf-8"):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        q = self.path.split("?")[0]
+        src = "x"
+        if q.startswith("/api/stats"):
+            self._send(200, json.dumps(stats(src), ensure_ascii=False), "application/json; charset=utf-8")
+        elif q == "/" or q.startswith("/index"):
+            self._send(200, HTML)
+        else:
+            self._send(404, "not found")
+
+    def do_POST(self):
+        src = "x"
+        if "/api/start" in self.path:
+            self._send(200, start(src), "text/plain; charset=utf-8")
+        elif "/api/stop" in self.path:
+            self._send(200, stop(src), "text/plain; charset=utf-8")
+        elif "/api/report" in self.path:
+            self._send(200, make_report(src), "text/plain; charset=utf-8")
+        else:
+            self._send(404, "not found")
+
+    def log_message(self, *a):
+        pass
+
+
+def serve(port=PORT):
+    print("panel: http://127.0.0.1:%d" % port, flush=True)
+    http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    serve()
