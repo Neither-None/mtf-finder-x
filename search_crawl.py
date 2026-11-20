@@ -14,7 +14,9 @@ from scrapers.x_crawl import parse_user
 CHROME = "/root/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36")
-KEYS = ["药娘", "mtf", "木桶饭", "含糖", "xyn", "跨性别", "hrt", "糖娘", "yn"]
+# 只用 config 里那套判定关键词，不要临时加宽泛词（糖/药/跨 会带进大量无关账号）
+from config import YN_KEYWORDS
+KEYS = list(YN_KEYWORDS)
 
 
 def walk_users(node, out, depth=0):
@@ -32,7 +34,7 @@ def walk_users(node, out, depth=0):
             walk_users(v, out, depth + 1)
 
 
-def main(keys, scrolls=4):
+def main(keys, scrolls=10):
     store = Store(os.path.join(DATA, "x_users.jsonl"))
     print("已有 %d 条" % len(store.load()), flush=True)
     ck = json.load(open("cookies/x.json"))
