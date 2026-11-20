@@ -71,7 +71,7 @@ def start(key):
         proc = subprocess.Popen(
             [sys.executable, SOURCES[key]["script"], "--cookie", SOURCES[key]["cookie"]],
             cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            start_new_session=True,
+            start_new_session=True, env={**os.environ, "PYTHONUNBUFFERED": "1"},
         )
         _state[key]["proc"] = proc
         return "已启动（pid %d）" % proc.pid
