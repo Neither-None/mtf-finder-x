@@ -63,6 +63,24 @@ python run_x.py --pages 2 --max-expand 300
 
 参数：`--pages` 每个账号翻几页关注；`--max-expand` 最多扩展多少个账号；`--no-headless` 显示浏览器窗口。
 
+
+### 发现更多账号（关注图抓干之后）
+
+关注关系抓饱和后，用这三个脚本继续挖（都只用 `config.py` 里的判定关键词）：
+
+```bash
+# 1. 搜索页深翻（最有效）：每种关键词往下翻 70 屏
+xvfb-run -a python3 -u search_crawl.py              # 或指定关键词
+
+# 2. 相似账号推荐 BFS：对药娘账号调 SidebarUserRecommendations
+python3 -u star_expand.py 2000
+
+# 3. 关注者页（页面侧请求，规避签名限制）
+python3 -u harvest_followers.py 40
+```
+
+实测（31,155 → 32,364）：搜索「药娘」深翻贡献了绝大部分新增药娘，其余关键词基本饱和。
+
 ### 输出
 
 | 文件 | 内容 |
@@ -125,6 +143,16 @@ Log in at <https://x.com>, open DevTools → **Application → Cookies → https
 python run_panel.py                                 # panel at http://127.0.0.1:8788
 python run_x.py --cookie cookies/x.json --pages 2
 ```
+
+
+### Finding more accounts (after the follow graph saturates)
+
+```bash
+xvfb-run -a python3 -u search_crawl.py     # deep search pagination (most effective)
+python3 -u star_expand.py 2000             # similar-account BFS
+python3 -u harvest_followers.py 40         # followers page capture
+```
+All three use only the keywords defined in `config.py`.
 
 ### Output
 

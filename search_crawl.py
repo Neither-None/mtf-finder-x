@@ -34,7 +34,7 @@ def walk_users(node, out, depth=0):
             walk_users(v, out, depth + 1)
 
 
-def main(keys, scrolls=10):
+def main(keys, scrolls=70):
     store = Store(os.path.join(DATA, "x_users.jsonl"))
     print("已有 %d 条" % len(store.load()), flush=True)
     ck = json.load(open("cookies/x.json"))
