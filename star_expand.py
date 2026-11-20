@@ -40,14 +40,27 @@ def walk_users(node, out, depth=0):
         for v in node.values():
             walk_users(v, out, depth + 1)
 
+DONE = os.path.join(DATA, "star_done.json")
+
+def _load_done():
+    try:
+        return set(json.load(open(DONE, encoding="utf-8")))
+    except Exception:
+        return set()
+
+def _save_done(d):
+    json.dump(sorted(d), open(DONE, "w", encoding="utf-8"))
+
+
 def main(limit=80):
     store = Store(os.path.join(DATA, "x_users.jsonl"))
     users = store.load()
+    done = _load_done()
     print("已有 %d 条" % len(users), flush=True)
     # 取药娘、按粉丝排序，取前 limit 个做种子
     seeds = [u for u in users.values() if is_yaoniang(u) and str(u.get("id", "")).isdigit()]
     seeds.sort(key=lambda x: -(x.get("followers") or 0))
-    queue = [u["id"] for u in seeds]
+    queue = [u["id"] for u in seeds if str(u["id"]) not in done]
     seen = set(queue)
     print("种子 %d 个，BFS 模式" % len(queue), flush=True)
 
@@ -106,10 +119,14 @@ def main(limit=80):
                 if u and is_yaoniang(u) and u["id"] not in seen and str(u["id"]).isdigit():
                     seen.add(u["id"])
                     queue.append(u["id"])
+            done.add(str(uid))
+            if calls % 25 == 0:
+                _save_done(done)
             print("  @%s → +%d（累计 %d，队列 %d）"
                   % (s.get("screen_name"), added, store.count(), len(queue)), flush=True)
             time.sleep(random.uniform(1.5, 2.8))
         b.close()
+    _save_done(done)
     print("完成：新增 %d，总计 %d" % (total_new, store.count()), flush=True)
 
 if __name__ == "__main__":
