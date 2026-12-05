@@ -155,6 +155,13 @@ def stats(key):
     except Exception:
         pass
     s["log"] = tail
+    try:
+        p2 = os.path.join(DATA, "mortality_posts.jsonl")
+        if os.path.exists(p2):
+            n = sum(1 for _ in open(p2, encoding="utf-8"))
+            s["mortality_scan"] = n
+    except Exception:
+        pass
     return s
 
 
@@ -327,6 +334,7 @@ pre{background:#0e1420;border:1px solid var(--line);border-radius:10px;padding:1
 <div class="row">
   <div class="card"><div class="k">数据样本</div><div id="body" style="font-size:13px;line-height:1.8;margin-top:6px"></div></div>
   <div class="card"><div class="k">精神疾病自述</div><div id="mental" style="font-size:13px;line-height:1.8;margin-top:6px"></div></div>
+  <div class="card"><div class="k">离世 / 未遂信号（疑似）</div><div id="mort" style="font-size:13px;line-height:1.9;margin-top:6px;color:var(--mut)"></div></div>
 </div>
 <div class="card" style="margin-bottom:10px"><div class="k">关键词命中</div><table id="kw"></table></div>
 <div class="card"><div class="k">最近日志 <span id="lastrep" style="float:right"></span></div><pre id="log"></pre></div>
@@ -348,6 +356,10 @@ async function load(){
     const seg=(n,t)=>n?t:'无样本';
     document.getElementById('body').innerHTML=seg(d.age_n,'年龄 '+d.age_n+' 样本 · '+d.age_min+'-'+d.age_max+' 岁 · 中位 '+d.age_med)+'<br>'+seg(d.w_n,'体重 '+d.w_n+' 样本 · 中位 '+d.w_med+'kg')+'<br>'+seg(d.h_n,'身高 '+d.h_n+' 样本 · 中位 '+d.h_med+'cm');
     document.getElementById('mental').innerHTML=Object.entries(d.mental||{}).map(([k,v])=>k+' <b style="float:right;color:var(--fg)">'+v+'</b>').join('<br>');
+    var mo=d.mortality||{};
+    document.getElementById('mort').innerHTML='疑似离世 <b style="float:right;color:var(--pink)">'+(mo.deceased_signal||0)+'</b><br>'
+      +'自述未遂 <b style="float:right;color:var(--fg)">'+(mo.attempt_signal||0)+'</b><br>'
+      +'两者都有 <b style="float:right;color:var(--mut)">'+(mo.both||0)+'</b>';
     document.getElementById('kw').innerHTML=Object.entries(d.keywords||{}).slice(0,14).map(([k,v])=>'<tr><td>'+k+'</td><td>'+v+'</td></tr>').join('');
     document.getElementById('log').textContent=(d.log||[]).join('\\n');
   }catch(e){set('st','连接失败');}

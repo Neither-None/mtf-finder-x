@@ -76,12 +76,12 @@ def main():
                 uid = web.user_id(name)
                 tweets = web.last_tweets(uid, count=a.tweets)
                 texts = []
-                for t in tweets[:3]:
-                    if (t.get("replies") or 0) <= 0:
-                        continue
-                    texts += web.replies(t["id"], limit=a.replies)
-                    rec["tweets_checked"] += 1
-                    time.sleep(a.sleep)
+                # 只取回复最多的那条，减少请求量
+                cand = [t for t in tweets if (t.get("replies") or 0) > 0]
+                if cand:
+                    t = max(cand, key=lambda x: x.get("replies") or 0)
+                    texts = web.replies(t["id"], limit=a.replies)
+                    rec["tweets_checked"] = 1
                 hit, strong, weak, n = classify_replies(texts)
                 rec.update(hit=hit, strong=strong, weak=weak, replies=n)
             except Exception as e:

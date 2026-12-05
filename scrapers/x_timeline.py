@@ -8,9 +8,16 @@ queryId 会随 X 前端发版轮换。取最新 id 的方法：
 """
 import json
 import re
+import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
+
+# 全局节流：两次请求之间的最小间隔（秒）
+MIN_INTERVAL = 1.8
+_lock = threading.Lock()
+_last = [0.0]
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36")
@@ -44,15 +51,29 @@ class XWeb:
             "x-twitter-active-user": "yes",
         }
 
-    def get(self, url, tries=4):
+    def get(self, url, tries=6):
         last = None
         for i in range(tries):
+            # 全局限速
+            with _lock:
+                wait = MIN_INTERVAL - (time.time() - _last[0])
+                if wait > 0:
+                    time.sleep(wait)
+                _last[0] = time.time()
             try:
                 req = urllib.request.Request(url, headers=self._headers())
                 return json.loads(urllib.request.urlopen(req, timeout=45).read().decode())
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code == 429:
+                    time.sleep(45 + i * 30)      # 限流：长退避
+                elif e.code in (401, 403):
+                    time.sleep(5)
+                else:
+                    time.sleep(2 + i * 2)
             except Exception as e:
                 last = e
-                time.sleep(1.5 + i * 1.5)
+                time.sleep(3 + i * 3)            # SSL / 超时
         raise RuntimeError("请求失败: %s" % str(last)[:80])
 
     def gql(self, op, variables):
