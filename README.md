@@ -64,6 +64,28 @@ python run_x.py --pages 2 --max-expand 300
 参数：`--pages` 每个账号翻几页关注；`--max-expand` 最多扩展多少个账号；`--no-headless` 显示浏览器窗口。
 
 
+### Windows 说明
+
+本项目原先在 Linux 上开发，以下几处已改为跨平台：
+
+- `search_crawl.py` / `star_expand.py` / `harvest_followers.py` 中硬编码的 Chromium 路径
+  改为使用 Playwright 自带浏览器；如需指定其他浏览器，设环境变量 `MFX_CHROME`。
+- `star_expand.py` 的 `features` 文件路径由 `/tmp/feat_sidebar.json` 改为 `data/feat_sidebar.json`。
+- 面板「停止」在 Windows 下改用 `taskkill /T /F`，会连 Chromium 子进程一起结束
+  （Windows 没有 POSIX 进程组，原来只杀主进程会留下孤儿浏览器）。
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python -m playwright install chromium
+python run_panel.py
+```
+
+`search_crawl.py` 用的是有头模式（会真的弹出浏览器窗口），Windows 下直接运行即可，
+不需要 `xvfb-run`。
+
+
 ### 发现更多账号（关注图抓干之后）
 
 关注关系抓饱和后，用这三个脚本继续挖（都只用 `config.py` 里的判定关键词）：

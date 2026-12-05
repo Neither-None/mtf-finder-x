@@ -15,6 +15,7 @@ from playwright.sync_api import sync_playwright
 
 from config import COOKIES, DATA, X_BEARER, X_QUERY_IDS
 from scrapers.analyze import has_cjk, is_yaoniang, kw_hit
+from scrapers.browser import launch_browser
 from scrapers.store import Store
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -59,10 +60,7 @@ class XClient:
     def __init__(self, cookie_path, headless=True, browser_path=None):
         c = json.load(open(cookie_path, encoding="utf-8"))
         self.p = sync_playwright().start()
-        kw = dict(headless=headless, args=["--no-sandbox", "--disable-dev-shm-usage"])
-        if browser_path:
-            kw["executable_path"] = browser_path
-        self.b = self.p.chromium.launch(**kw)
+        self.b = launch_browser(self.p, headless=headless, executable=browser_path)
         self.ctx = self.b.new_context(user_agent=UA, viewport={"width": 1280, "height": 900})
         self.ctx.add_cookies([
             {"name": "auth_token", "value": c["auth_token"], "domain": ".x.com", "path": "/",
@@ -121,7 +119,11 @@ class XClient:
                 c = e.get("content") or {}
                 if c.get("cursorType") == "Bottom":
                     nxt = c.get("value")
-                u = (c.get("user_results") or {}).get("result")
+                    continue
+                # 新版 X：用户对象在 content.itemContent.user_results
+                # 旧版则在 content.user_results，两种都兼容
+                ic = c.get("itemContent") or {}
+                u = (ic.get("user_results") or c.get("user_results") or {}).get("result")
                 pu = parse_user(u) if u else None
                 if pu:
                     users.append(pu)

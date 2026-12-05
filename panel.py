@@ -29,19 +29,124 @@ SOURCES = {
 _state = {k: {"proc": None, "log": os.path.join(DATA, "crawl_%s.log" % k)} for k in SOURCES}
 _lock = threading.Lock()
 _report_state = {k: {"last": "-", "busy": False} for k in SOURCES}
+_report_lock = threading.Lock()
+
+# 统计快照：后台线程算好放这里，/api/stats 直接取，不再每次请求重算全库
+_snapshot = {k: {"sig": None, "data": None} for k in SOURCES}
+REFRESH_SECONDS = 4.0
 
 
 def _store(key):
     return Store(SOURCES[key]["store"])
 
 
+def _sig(key):
+    """数据文件签名 (mtime_ns, size)：变了才需要重算"""
+    try:
+        st = os.stat(SOURCES[key]["store"])
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _compute(key):
+    return analyze(_store(key).load())
+
+
+def _refresh_loop(key, interval=REFRESH_SECONDS):
+    while True:
+        try:
+            sig = _sig(key)
+            cur = _snapshot[key]
+            if sig != cur["sig"] or cur["data"] is None:
+                data = _compute(key)
+                cur["data"] = data
+                cur["sig"] = sig
+        except Exception:
+            pass
+        time.sleep(interval)
+
+
+def _pidfile(key):
+    return os.path.join(DATA, "crawl_%s.pid" % key)
+
+
+def _save_pid(key, pid):
+    try:
+        os.makedirs(DATA, exist_ok=True)
+        with open(_pidfile(key), "w", encoding="utf-8") as f:
+            f.write(str(pid))
+    except Exception:
+        pass
+
+
+def _read_pid(key):
+    try:
+        with open(_pidfile(key), encoding="utf-8") as f:
+            return int(f.read().strip())
+    except Exception:
+        return None
+
+
+def _clear_pid(key):
+    try:
+        os.remove(_pidfile(key))
+    except OSError:
+        pass
+
+
+def _pid_alive(pid):
+    """跨平台判断进程是否存活。
+
+    注意：Windows 上不能用 os.kill(pid, 0) —— CPython 会直接 TerminateProcess，
+    等于把进程杀掉。
+    """
+    if not pid:
+        return False
+    if os.name == "nt":
+        import ctypes
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        h = ctypes.windll.kernel32.OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            ctypes.windll.kernel32.CloseHandle(h)
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except OSError:
+        return False
+
+
+def _running_pid(key):
+    """正在运行的 pid：优先内存里的 Popen，其次磁盘 pid 文件（面板重启后仍能认领）"""
+    p = _state[key]["proc"]
+    if p is not None and p.poll() is None:
+        return p.pid
+    pid = _read_pid(key)
+    if pid and _pid_alive(pid):
+        return pid
+    return None
+
+
 def stats(key):
-    st = _store(key)
-    users = st.load()
-    s = analyze(users)
+    cur = _snapshot[key]
+    data = cur["data"]
+    if data is None:                       # 首次请求，同步算一次
+        data = _compute(key)
+        cur["data"] = data
+        cur["sig"] = _sig(key)
+    s = dict(data)
     s["platform"] = key
     s["label"] = SOURCES[key]["label"]
-    s["running"] = _is_running(key)
+    s["running"] = _running_pid(key) is not None
     s["last_report"] = _report_state[key]["last"]
     tail = []
     try:
@@ -54,8 +159,7 @@ def stats(key):
 
 
 def _is_running(key):
-    p = _state[key]["proc"]
-    return bool(p and p.poll() is None)
+    return _running_pid(key) is not None
 
 
 def start(key):
@@ -68,34 +172,63 @@ def start(key):
         log = open(_state[key]["log"], "a", encoding="utf-8")
         log.write("\n=== 启动 %s %s ===\n" % (key, time.strftime("%Y-%m-%d %H:%M:%S")))
         log.flush()
-        proc = subprocess.Popen(
-            [sys.executable, SOURCES[key]["script"], "--cookie", SOURCES[key]["cookie"]],
-            cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            start_new_session=True, env={**os.environ, "PYTHONUNBUFFERED": "1"},
-        )
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, SOURCES[key]["script"], "--cookie", SOURCES[key]["cookie"]],
+                cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                start_new_session=True, env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            )
+        finally:
+            log.close()          # 子进程已继承句柄；父进程不关闭会漏句柄
         _state[key]["proc"] = proc
+        _save_pid(key, proc.pid)
         return "已启动（pid %d）" % proc.pid
 
 
 def stop(key):
     with _lock:
-        p = _state[key]["proc"]
-        if not p or p.poll() is not None:
+        pid = _running_pid(key)
+        if not pid:
+            _clear_pid(key)
             return "没有在运行"
-        try:
-            os.killpg(os.getpgid(p.pid), signal.SIGTERM)
-        except Exception:
+        ok = False
+        if os.name == "nt":
+            # Windows 没有进程组：用 taskkill /T 把 Chromium 子进程一起结束
             try:
-                p.terminate()
+                r = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+                ok = (r.returncode == 0)
             except Exception:
-                pass
+                ok = False
+        else:
+            try:
+                os.killpg(os.getpgid(pid), signal.SIGTERM)
+                ok = True
+            except Exception:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                    ok = True
+                except Exception:
+                    ok = False
+        if not ok:
+            p = _state[key]["proc"]
+            if p is not None:
+                try:
+                    p.terminate()
+                    ok = True
+                except Exception:
+                    ok = False
+        if not ok:
+            return "停止失败（pid %s 仍在运行）" % pid
+        _clear_pid(key)
         return "已停止"
 
 
 def make_report(key):
-    if _report_state[key]["busy"]:
-        return "正在生成"
-    _report_state[key]["busy"] = True
+    with _report_lock:
+        if _report_state[key]["busy"]:
+            return "正在生成"
+        _report_state[key]["busy"] = True
 
     def work():
         try:
@@ -207,12 +340,13 @@ async function load(){
     const d=await (await fetch('/api/stats?src='+cur)).json();
     document.getElementById('st').innerHTML='<span class="dot" style="background:'+(d.running?'var(--ok)':'var(--bad)')+'"></span>'+(d.running?'运行中':'已停止');
     set('total',d.total);set('yn',d.yaoniang);
-    set('amed',d.age_med+' 岁');set('wmed',d.w_med+' kg');set('hmed',d.h_med+' cm');
+    set('amed',d.age_n?d.age_med+' 岁':'-');set('wmed',d.w_n?d.w_med+' kg':'-');set('hmed',d.h_n?d.h_med+' cm':'-');
     set('lastrep','报告：'+(d.last_report||'-'));
     const dist=d.age_dist||{},ks=Object.keys(dist),mx=Math.max(1,...ks.map(k=>dist[k]));
     document.getElementById('bars').innerHTML=ks.map(k=>'<div class="bar" style="height:'+Math.max(2,dist[k]/mx*76)+'px" title="'+k+'岁 '+dist[k]+'人"></div>').join('');
     document.getElementById('barlbls').innerHTML=ks.map(k=>'<div class="barlbl" style="flex:1">'+k+'</div>').join('');
-    document.getElementById('body').innerHTML='年龄 '+d.age_n+' 样本 · '+d.age_min+'-'+d.age_max+' 岁 · 中位 '+d.age_med+'<br>体重 '+d.w_n+' 样本 · 中位 '+d.w_med+'kg<br>身高 '+d.h_n+' 样本 · 中位 '+d.h_med+'cm';
+    const seg=(n,t)=>n?t:'无样本';
+    document.getElementById('body').innerHTML=seg(d.age_n,'年龄 '+d.age_n+' 样本 · '+d.age_min+'-'+d.age_max+' 岁 · 中位 '+d.age_med)+'<br>'+seg(d.w_n,'体重 '+d.w_n+' 样本 · 中位 '+d.w_med+'kg')+'<br>'+seg(d.h_n,'身高 '+d.h_n+' 样本 · 中位 '+d.h_med+'cm');
     document.getElementById('mental').innerHTML=Object.entries(d.mental||{}).map(([k,v])=>k+' <b style="float:right;color:var(--fg)">'+v+'</b>').join('<br>');
     document.getElementById('kw').innerHTML=Object.entries(d.keywords||{}).slice(0,14).map(([k,v])=>'<tr><td>'+k+'</td><td>'+v+'</td></tr>').join('');
     document.getElementById('log').textContent=(d.log||[]).join('\\n');
@@ -258,6 +392,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def serve(port=PORT):
+    # 后台线程定期重算统计，/api/stats 只读快照 —— 数据再大也不会卡住面板
+    for k in SOURCES:
+        threading.Thread(target=_refresh_loop, args=(k,), daemon=True).start()
     print("panel: http://127.0.0.1:%d" % port, flush=True)
     http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 

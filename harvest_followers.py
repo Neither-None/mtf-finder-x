@@ -6,9 +6,11 @@ from playwright.sync_api import sync_playwright
 from config import DATA
 from scrapers.store import Store
 from scrapers.analyze import is_yaoniang, has_cjk
+from scrapers.browser import launch_browser
 from scrapers.x_crawl import parse_user
 
-CHROME = "/root/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome"
+# Chromium 路径：None = 用 Playwright 自带的浏览器（跨平台）；可用环境变量 MFX_CHROME 覆盖
+CHROME = os.environ.get("MFX_CHROME") or None
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36")
 
@@ -25,8 +27,7 @@ def main(limit=40, scrolls=3):
 
     ck = json.load(open("cookies/x.json"))
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=CHROME, headless=True,
-                              args=["--no-sandbox", "--disable-dev-shm-usage"])
+        b = launch_browser(p, headless=True, executable=CHROME)
         ctx = b.new_context(user_agent=UA, viewport={"width": 1280, "height": 900})
         ctx.add_cookies([
             {"name": "auth_token", "value": ck["auth_token"], "domain": ".x.com", "path": "/",

@@ -1,7 +1,12 @@
 # -*- coding: utf-8 -*-
 """用搜索页批量找药娘账号（有头模式，页面自己发请求，我们只收响应）
 
-用法：xvfb-run -a python3 -u search_crawl.py [关键词...]
+默认搜「帖子」，把发帖人（作者）抓下来 —— 这样能捞到简介里只写 mtf/hrt/含糖
+而不写「药娘」二字的人，用户搜索抓不到他们。
+
+用法：
+    python -u search_crawl.py [关键词...]        # 搜帖子（默认）
+    python -u search_crawl.py --users [关键词...]  # 搜账号（旧模式）
 """
 import json, os, random, sys, time
 from playwright.sync_api import sync_playwright
@@ -9,9 +14,11 @@ from playwright.sync_api import sync_playwright
 from config import DATA
 from scrapers.store import Store
 from scrapers.analyze import is_yaoniang
+from scrapers.browser import launch_browser
 from scrapers.x_crawl import parse_user
 
-CHROME = "/root/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome"
+# Chromium 路径：None = 用 Playwright 自带的浏览器（跨平台）；可用环境变量 MFX_CHROME 覆盖
+CHROME = os.environ.get("MFX_CHROME") or None
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36")
 # 只用 config 里那套判定关键词，不要临时加宽泛词（糖/药/跨 会带进大量无关账号）
@@ -34,15 +41,15 @@ def walk_users(node, out, depth=0):
             walk_users(v, out, depth + 1)
 
 
-def main(keys, scrolls=70):
+def main(keys, scrolls=70, mode="posts"):
     store = Store(os.path.join(DATA, "x_users.jsonl"))
-    print("已有 %d 条" % len(store.load()), flush=True)
+    print("已有 %d 条 | 模式 %s" % (len(store.load()), mode), flush=True)
     ck = json.load(open("cookies/x.json"))
     captured = []
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=CHROME, headless=False,
-                              args=["--no-sandbox", "--disable-dev-shm-usage",
-                                    "--disable-blink-features=AutomationControlled"])
+        b = launch_browser(p, headless=False, executable=CHROME,
+                           args=["--no-sandbox", "--disable-dev-shm-usage",
+                                 "--disable-blink-features=AutomationControlled"])
         ctx = b.new_context(user_agent=UA, viewport={"width": 1280, "height": 860})
         ctx.add_cookies([
             {"name": "auth_token", "value": ck["auth_token"], "domain": ".x.com", "path": "/",
@@ -57,7 +64,8 @@ def main(keys, scrolls=70):
         for kw in keys:
             captured.clear()
             import urllib.parse
-            url = "https://x.com/search?q=%s&f=user" % urllib.parse.quote(kw)
+            f = "live" if mode == "posts" else "user"
+            url = "https://x.com/search?q=%s&f=%s" % (urllib.parse.quote(kw), f)
             try:
                 page.goto(url, timeout=90000, wait_until="domcontentloaded")
             except Exception:
@@ -90,5 +98,10 @@ def main(keys, scrolls=70):
 
 
 if __name__ == "__main__":
-    keys = sys.argv[1:] or KEYS
-    main(keys)
+    argv = sys.argv[1:]
+    mode = "posts"
+    if argv and argv[0] in ("--users", "--posts"):
+        mode = argv[0][2:]
+        argv = argv[1:]
+    keys = argv or KEYS
+    main(keys, mode=mode)

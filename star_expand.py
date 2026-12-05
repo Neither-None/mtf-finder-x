@@ -10,9 +10,11 @@ from playwright.sync_api import sync_playwright
 from config import DATA
 from scrapers.store import Store
 from scrapers.analyze import is_yaoniang
+from scrapers.browser import launch_browser
 from scrapers.x_crawl import parse_user
 
-CHROME = "/root/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome"
+# Chromium 路径：None = 用 Playwright 自带的浏览器（跨平台）；可用环境变量 MFX_CHROME 覆盖
+CHROME = os.environ.get("MFX_CHROME") or None
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36")
 BEARER = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
@@ -65,12 +67,19 @@ def main(limit=80):
     print("种子 %d 个，BFS 模式" % len(queue), flush=True)
 
     # 从抓到的请求里取 features（保证和线上一致）
-    feat = json.load(open("/tmp/feat_sidebar.json"))
+    # 该文件需自行抓取：浏览器打开任意用户主页 → 找到 SidebarUserRecommendations 请求
+    # → 复制 URL 里 features= 的 JSON，存成 data/feat_sidebar.json
+    feat_path = os.path.join(DATA, "feat_sidebar.json")
+    if not os.path.exists(feat_path):
+        print("缺少 %s\n"
+              "  需要从浏览器抓一次 SidebarUserRecommendations 请求的 features 参数，\n"
+              "  存成 JSON 后放到该路径。" % feat_path, flush=True)
+        return
+    feat = json.load(open(feat_path, encoding="utf-8"))
 
     ck = json.load(open("cookies/x.json"))
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=CHROME, headless=True,
-                              args=["--no-sandbox", "--disable-dev-shm-usage"])
+        b = launch_browser(p, headless=True, executable=CHROME)
         ctx = b.new_context(user_agent=UA, viewport={"width": 1280, "height": 900})
         ctx.add_cookies([
             {"name": "auth_token", "value": ck["auth_token"], "domain": ".x.com", "path": "/",

@@ -26,6 +26,8 @@ class Store:
                         u = json.loads(line)
                     except Exception:
                         continue
+                    if not isinstance(u, dict):
+                        continue
                     uid = u.get("id")
                     if uid:
                         users[uid] = u
