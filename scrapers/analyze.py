@@ -5,6 +5,7 @@ import statistics
 from collections import Counter
 
 from config import CATEGORIES, KEYWORDS, MENTAL, NAME_MARKERS, YN_KEYWORDS
+from .mortality import aggregate as mortality_aggregate, render_lines as mortality_lines
 
 CURRENT_YEAR = 2026
 CJK = re.compile(r"[\u4e00-\u9fff]")
@@ -200,6 +201,7 @@ def analyze(users):
         "mental": dict(mental.most_common()),
         "keywords": dict(kwc.most_common()),
         "categories": cats,
+        "mortality": mortality_aggregate(users),
     }
 
 
