@@ -26,20 +26,37 @@ from scrapers.store import Store
 from scrapers.x_timeline import XWeb
 
 OUT = os.path.join(DATA, "mortality_posts.jsonl")
+_OUT_F = None
+
+
+def out_path(shard):
+    """多个分片各写各的文件，避免并发 append 冲突"""
+    if shard > 0 or True:
+        return os.path.join(DATA, "mortality_posts_s%d.jsonl" % shard)
+    return OUT
 RISK_WORDS = ("抑郁", "od", "自伤", "自残", "bpd", "双相", "焦虑", "自杀", "未遂")
 
 
 def load_done():
     done = set()
-    if os.path.exists(OUT):
-        with open(OUT, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    rec = json.loads(line)
-                    if rec.get("id"):
-                        done.add(rec["id"])
-                except Exception:
-                    pass
+    files = [OUT] + sorted(
+        os.path.join(DATA, f) for f in os.listdir(DATA)
+        if f.startswith("mortality_posts_s") and f.endswith(".jsonl")
+    )
+    for path in files:
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        rec = json.loads(line)
+                        if rec.get("id") and not rec.get("error"):
+                            done.add(rec["id"])
+                    except Exception:
+                        pass
+        except Exception:
+            pass
     return done
 
 
@@ -51,7 +68,7 @@ def main():
     ap.add_argument("--sleep", type=float, default=0.8)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--priority", action="store_true")
-    ap.add_argument("--backend", choices=["http", "browser"], default="http")
+    ap.add_argument("--backend", choices=["http", "browser", "hybrid"], default="hybrid")
     ap.add_argument("--shard", type=int, default=0, help="分片编号（0 起）")
     ap.add_argument("--shards", type=int, default=1, help="分片总数")
     a = ap.parse_args()
@@ -66,6 +83,9 @@ def main():
     if a.shards > 1:
         todo = [u for i, u in enumerate(todo) if i % a.shards == a.shard]
     print("目标 %d | 已完成 %d | 本次 %d | 后端 %s" % (len(yn), len(done), len(todo), a.backend), flush=True)
+
+    global _OUT_F
+    _OUT_F = open(out_path(a.shard), "a", encoding="utf-8", buffering=1)
 
     state = {"hits": 0, "strong": 0, "scanned": 0, "errors": 0}
     lock = threading.Lock()
@@ -107,9 +127,21 @@ def main():
         bio = classify_bio(u.get("bio") or "")
         rec["bio_memorial"] = bio["memorial"]
         rec["bio_attempt"] = bio["attempt"]
+        if rec.get("error"):
+            with lock:
+                state["errors"] += 1
+            time.sleep(a.sleep)
+            return
+        line = json.dumps(rec, ensure_ascii=False) + "\n"
         with lock:
-            with open(OUT, "a", encoding="utf-8") as f:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            global _OUT_F
+            try:
+                if _OUT_F is None:
+                    _OUT_F = open(out_path(a.shard), "a", encoding="utf-8", buffering=1)
+                _OUT_F.write(line)
+                _OUT_F.flush()
+            except OSError as e:
+                print("  写入失败:", str(e)[:40], flush=True)
             state["scanned"] += 1
             state["hits"] += 1 if rec["hit"] else 0
             state["strong"] += rec["strong"]

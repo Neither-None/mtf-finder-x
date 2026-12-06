@@ -10,6 +10,11 @@ if __name__ == "__main__":
     ap.add_argument("--max-expand", type=int, default=300)
     ap.add_argument("--browser-path", default=None)
     ap.add_argument("--no-headless", action="store_true")
+    ap.add_argument("--backend", choices=["http", "browser"], default="http")
     a = ap.parse_args()
-    crawl(a.cookie, pages=a.pages, max_expand=a.max_expand,
-          headless=not a.no_headless, browser_path=a.browser_path)
+    if a.backend == "http":
+        from scrapers.x_crawl_http import crawl as crawl_http
+        crawl_http(a.cookie, pages=a.pages, max_expand=a.max_expand)
+    else:
+        crawl(a.cookie, pages=a.pages, max_expand=a.max_expand,
+              headless=not a.no_headless, browser_path=a.browser_path)

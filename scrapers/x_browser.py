@@ -26,7 +26,11 @@ class XBrowser:
             headless=headless,
             user_agent=UA,
             viewport={"width": 1280, "height": 900},
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"],
+            args=["--no-sandbox", "--disable-dev-shm-usage",
+                  "--disable-blink-features=AutomationControlled",
+                  "--disable-gpu", "--disable-extensions",
+                  "--blink-settings=imagesEnabled=false",
+                  "--js-flags=--max-old-space-size=256"],
             locale="zh-CN",
         )
         cookies = []
@@ -37,7 +41,25 @@ class XBrowser:
         if cookies:
             self.ctx.add_cookies(cookies)
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        try:
+            self.page.route("**/*", self._route)
+        except Exception:
+            pass
         self._accept_cookies()
+
+    @staticmethod
+    def _route(route):
+        """屏蔽图片/视频/字体：省内存、提速（正文与回复都是文本）"""
+        try:
+            if route.request.resource_type in ("image", "media", "font"):
+                route.abort()
+            else:
+                route.continue_()
+        except Exception:
+            try:
+                route.continue_()
+            except Exception:
+                pass
 
     def _accept_cookies(self):
         """首次访问会弹 Cookie 同意框，不点掉时间线不渲染"""
