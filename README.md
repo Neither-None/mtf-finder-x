@@ -27,6 +27,14 @@
 - 每抓到一个账号就落盘，可断点续跑
 
 ### 安装
+### 环境准备（国内网络 / 缺系统库时）
+
+```bash
+bash scripts/setup_env.sh
+```
+
+脚本会：把 apt 源换成阿里云 → 装 Chromium 依赖 → 用阿里云 PyPI 装 Playwright → 从 npmmirror 下浏览器 → 自检。
+
 
 需要 **Python 3.9+** 和 **Playwright**：
 
