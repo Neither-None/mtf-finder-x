@@ -123,6 +123,31 @@ python3 mortality_scan.py --limit 200 --workers 6   # 扫最近帖子回复里�
 - 方法只到粗类别（药物/窒息/坠落/切割/吸入），不细分物质
 - 结果写 `data/mortality_posts.jsonl`，支持断点续跑
 
+
+### 常驻守护进程（跨平台）
+
+```bash
+python daemon.py --task mortality --engine hybrid     # 扫描离世信号（HTTP 优先，失败用浏览器）
+python daemon.py --task expand    --engine http       # 滚雪球扩账号
+python daemon.py --task mortality --engine playwright --limit 50 --once   # 只跑一轮
+```
+
+特点：
+
+- **一个浏览器实例反复用**，不随任务开关；浏览器崩溃自动重启，进程本身不退
+- **断点续跑**：每处理完一条立即落盘，重启从断点继续
+- **自适应等待**：等元素出现而不是固定 sleep
+- **三引擎**：`playwright`（稳）/ `http`（快、省内存，实测 5 秒/账号）/ `hybrid`（HTTP 优先，失败降级浏览器）
+- 状态写入 `data/daemon_status.json`，面板可直接读
+
+平台差异：
+
+| 平台 | 说明 |
+|---|---|
+| Windows | 直接 `python daemon.py`，脚本已处理事件循环策略 |
+| Linux / 手机 PRoot | 同上；无显示器时 `xvfb-run -a python daemon.py ...` |
+| 后台常驻 | Linux: `nohup ... &` 或 systemd；Windows: 任务计划程序 |
+
 ### 输出
 
 | 文件 | 内容 |

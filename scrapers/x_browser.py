@@ -79,16 +79,23 @@ class XBrowser:
             pass
 
     def _wait_articles(self, timeout_ms=18000):
-        """等待时间线出现（最多 timeout_ms）"""
-        step = 1500
-        waited = 0
-        while waited < timeout_ms:
-            n = self.page.evaluate("() => document.querySelectorAll('article').length")
-            if n:
-                return n
-            self.page.wait_for_timeout(step)
-            waited += step
-        return 0
+        """等 article 出现（自适应，不再固定 sleep）"""
+        try:
+            self.page.wait_for_selector("article", timeout=timeout_ms, state="attached")
+        except Exception:
+            return 0
+        return self.page.evaluate("() => document.querySelectorAll('article').length")
+
+    def alive(self):
+        """浏览器是否还活着（供守护进程判断是否重启）"""
+        try:
+            return not self.ctx.browser.is_connected() is False and self.page is not None
+        except Exception:
+            try:
+                self.page.evaluate("1+1")
+                return True
+            except Exception:
+                return False
 
     def close(self):
         try:
@@ -120,15 +127,13 @@ class XBrowser:
     def open_profile(self, handle, wait=4500):
         url = "https://x.com/" + handle.lstrip("@")
         self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
-        self.page.wait_for_timeout(wait)
-        if not self._wait_articles():
+        if not self._wait_articles(15000):
             return []
         return self._articles()
 
     def open_status(self, href, wait=4500, scrolls=1):
         url = href if href.startswith("http") else "https://x.com" + href
         self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
-        self.page.wait_for_timeout(wait)
         self._wait_articles(12000)
         for _ in range(scrolls):
             self.page.mouse.wheel(0, 2200)

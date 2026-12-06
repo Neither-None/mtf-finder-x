@@ -41,14 +41,17 @@ def to_user(raw):
     core = raw.get("core") or {}
     legacy = raw.get("legacy") or {}
     counts = raw.get("relationship_counts") or {}
+    bio = ((raw.get("profile_bio") or {}).get("description")
+           or legacy.get("description") or "")
     return {
         "id": raw.get("rest_id") or "",
         "screen_name": core.get("screen_name") or "",
         "name": core.get("name") or "",
-        "bio": legacy.get("description") or "",
+        "bio": bio,
+        # 关注数/粉丝数在 relationship_counts，tweet_counts 是发帖数
         "followers": counts.get("followers") or legacy.get("followers_count") or 0,
         "following": counts.get("following") or legacy.get("friends_count") or 0,
-        "tweets": legacy.get("statuses_count") or 0,
+        "tweets": raw.get("tweet_counts") or legacy.get("statuses_count") or 0,
         "platform": "x",
     }
 
