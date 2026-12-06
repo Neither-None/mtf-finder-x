@@ -143,12 +143,12 @@ class Engines:
 
     def account_signals(self, handle, max_tweets=6, reply_limit=30):
         """返回 (tweets_checked, replies)"""
+        # hybrid：先浏览器（稳），失败降级 HTTP（快）
         if self.engine in ("playwright", "hybrid"):
             try:
                 b = self._get_browser()
                 sig = b.account_signals(handle, max_tweets=max_tweets, reply_limit=reply_limit)
-                if True:
-                    return sig["checked"], sig["replies"]
+                return sig["checked"], sig["replies"]
             except Exception as e:
                 if self.engine == "playwright":
                     raise

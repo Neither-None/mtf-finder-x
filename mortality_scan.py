@@ -30,8 +30,8 @@ _OUT_F = None
 
 
 def out_path(shard):
-    """多个分片各写各的文件，避免并发 append 冲突"""
-    if shard > 0 or True:
+    """多分片各写各的文件（避免并发 append 冲突）；单进程写主文件"""
+    if shard > 0:
         return os.path.join(DATA, "mortality_posts_s%d.jsonl" % shard)
     return OUT
 RISK_WORDS = ("抑郁", "od", "自伤", "自残", "bpd", "双相", "焦虑", "自杀", "未遂")
@@ -68,7 +68,8 @@ def main():
     ap.add_argument("--sleep", type=float, default=0.8)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--priority", action="store_true")
-    ap.add_argument("--backend", choices=["http", "browser", "hybrid"], default="hybrid")
+    ap.add_argument("--backend", choices=["http", "browser", "hybrid"], default="hybrid",
+                    help="hybrid 等同 http（浏览器补扫请另起一轮 --backend browser）")
     ap.add_argument("--shard", type=int, default=0, help="分片编号（0 起）")
     ap.add_argument("--shards", type=int, default=1, help="分片总数")
     a = ap.parse_args()

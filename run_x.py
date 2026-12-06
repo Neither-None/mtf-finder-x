@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """X 抓取入口"""
 import argparse
-from scrapers.x_crawl import crawl
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
@@ -16,5 +15,6 @@ if __name__ == "__main__":
         from scrapers.x_crawl_http import crawl as crawl_http
         crawl_http(a.cookie, pages=a.pages, max_expand=a.max_expand)
     else:
+        from scrapers.x_crawl import crawl
         crawl(a.cookie, pages=a.pages, max_expand=a.max_expand,
               headless=not a.no_headless, browser_path=a.browser_path)

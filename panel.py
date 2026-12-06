@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """网页控制面板：X / 抖音 两套爬虫的启动、停止、状态、报告
 
-    python run_panel.py           # http://127.0.0.1:8788
+    python run_panel.py           # http://127.0.0.1:8789
 """
 import json
 import os
@@ -19,7 +19,7 @@ from config import DATA, ROOT
 from scrapers.analyze import analyze, is_yaoniang, render_text
 from scrapers.store import Store
 
-PORT = 8788
+PORT = 8789
 
 SOURCES = {
     "x": {"label": "X / Twitter", "script": "run_x.py", "store": os.path.join(DATA, "x_users.jsonl"),
@@ -27,8 +27,10 @@ SOURCES = {
 }
 
 _state = {k: {"proc": None, "log": os.path.join(DATA, "crawl_%s.log" % k)} for k in SOURCES}
+_state["scan"] = {"proc": None, "log": os.path.join(DATA, "scan.log")}
 _lock = threading.Lock()
 _report_state = {k: {"last": "-", "busy": False} for k in SOURCES}
+_report_state["scan"] = {"last": "-", "busy": False}
 _report_lock = threading.Lock()
 
 # 统计快照：后台线程算好放这里，/api/stats 直接取，不再每次请求重算全库
@@ -136,6 +138,75 @@ def _running_pid(key):
     return None
 
 
+SCAN_KEY = "scan"
+
+
+def scan_pid():
+    return _running_pid(SCAN_KEY)
+
+
+def scan_start():
+    if scan_pid():
+        return "扫描已在运行"
+    logf = open(os.path.join(DATA, "scan.log"), "a", encoding="utf-8")
+    logf.write("\n=== 启动扫描 %s ===\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    logf.flush()
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, "daemon.py", "--task", "mortality", "--engine", "hybrid"],
+            cwd=ROOT, stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            start_new_session=True, env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        )
+    finally:
+        logf.close()
+    _state[SCAN_KEY]["proc"] = proc
+    _save_pid(SCAN_KEY, proc.pid)
+    return "扫描已启动（pid %d）" % proc.pid
+
+
+def scan_stop():
+    pid = scan_pid()
+    if not pid:
+        return "扫描未在运行"
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            os.kill(pid, signal.SIGTERM)
+            time.sleep(1)
+            if _pid_alive(pid):
+                os.kill(pid, signal.SIGKILL)
+    except Exception as e:
+        return "停止失败：%s" % str(e)[:60]
+    _clear_pid(SCAN_KEY)
+    return "扫描已停止"
+
+
+def scan_status():
+    """读扫描进度：记录数 / 疑似数 / 运行状态"""
+    out = {"scan_running": scan_pid() is not None, "scan_done": 0, "scan_hits": 0, "scan_total": 0}
+    try:
+        path = os.path.join(DATA, "mortality_posts.jsonl")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        r = json.loads(line)
+                    except Exception:
+                        continue
+                    if r.get("id") and not r.get("error"):
+                        out["scan_done"] += 1
+                        if r.get("hit"):
+                            out["scan_hits"] += 1
+    except Exception:
+        pass
+    return out
+
+
 def stats(key):
     cur = _snapshot[key]
     data = cur["data"]
@@ -155,6 +226,7 @@ def stats(key):
     except Exception:
         pass
     s["log"] = tail
+    s.update(scan_status())
     try:
         p2 = os.path.join(DATA, "mortality_posts.jsonl")
         if os.path.exists(p2):
@@ -321,6 +393,15 @@ pre{background:#0e1420;border:1px solid var(--line);border-radius:10px;padding:1
   <div class="card"><div class="k">药娘</div><div class="v blue" id="yn">-</div></div>
 </div>
 <div class="row">
+  <div class="card" style="min-width:100%"><div class="k">扫描死亡人数 <span id="scanst" style="float:right"></span></div>
+    <div id="scanbody" style="font-size:13px;line-height:1.9;margin-top:6px;color:var(--mut)"></div>
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <button class="btn start" onclick="sc('start')">开启扫描</button>
+      <button class="btn stop" onclick="sc('stop')">停止扫描</button>
+    </div>
+  </div>
+</div>
+<div class="row">
   <button class="btn start" onclick="ctl('start')">开始抓取</button>
   <button class="btn stop" onclick="ctl('stop')">停止</button>
   <button class="btn" onclick="ctl('report')">生成报告</button>
@@ -341,6 +422,7 @@ pre{background:#0e1420;border:1px solid var(--line);border-radius:10px;padding:1
 <script>
 let cur='x';
 function pick(k){cur=k;document.querySelectorAll('.tab').forEach(e=>e.classList.remove('on'));document.getElementById('tab-'+k).classList.add('on');load();}
+async function sc(a){const r=await fetch('/api/scan/'+a,{method:'POST'});alert(await r.text());load();}
 async function ctl(a){const r=await fetch('/api/'+a+'?src='+cur,{method:'POST'});alert(await r.text());load();}
 const set=(id,v)=>document.getElementById(id).textContent=v;
 async function load(){
@@ -356,6 +438,10 @@ async function load(){
     const seg=(n,t)=>n?t:'无样本';
     document.getElementById('body').innerHTML=seg(d.age_n,'年龄 '+d.age_n+' 样本 · '+d.age_min+'-'+d.age_max+' 岁 · 中位 '+d.age_med)+'<br>'+seg(d.w_n,'体重 '+d.w_n+' 样本 · 中位 '+d.w_med+'kg')+'<br>'+seg(d.h_n,'身高 '+d.h_n+' 样本 · 中位 '+d.h_med+'cm');
     document.getElementById('mental').innerHTML=Object.entries(d.mental||{}).map(([k,v])=>k+' <b style="float:right;color:var(--fg)">'+v+'</b>').join('<br>');
+    var scRun=d.scan_running;
+    document.getElementById('scanst').innerHTML='<span class="dot" style="background:'+(scRun?'var(--ok)':'var(--bad)')+'"></span>'+(scRun?'扫描中':'已停止');
+    document.getElementById('scanbody').innerHTML='已扫 <b style="color:var(--fg)">'+(d.scan_done||0)+'</b> / '+(d.yaoniang||0)
+      +' 个药娘<br>疑似离世 <b style="color:var(--pink)">'+(d.scan_hits||0)+'</b> 个';
     var mo=d.mortality||{};
     document.getElementById('mort').innerHTML='疑似离世 <b style="float:right;color:var(--pink)">'+(mo.deceased_signal||0)+'</b><br>'
       +'自述未遂 <b style="float:right;color:var(--fg)">'+(mo.attempt_signal||0)+'</b><br>'
@@ -394,6 +480,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(200, start(src), "text/plain; charset=utf-8")
         elif "/api/stop" in self.path:
             self._send(200, stop(src), "text/plain; charset=utf-8")
+        elif "/api/scan/start" in self.path:
+            self._send(200, scan_start(), "text/plain; charset=utf-8")
+        elif "/api/scan/stop" in self.path:
+            self._send(200, scan_stop(), "text/plain; charset=utf-8")
         elif "/api/report" in self.path:
             self._send(200, make_report(src), "text/plain; charset=utf-8")
         else:

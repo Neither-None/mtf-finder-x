@@ -87,25 +87,12 @@ class XBrowser:
         return self.page.evaluate("() => document.querySelectorAll('article').length")
 
     def alive(self):
-        """浏览器是否还活着（供守护进程判断是否重启）"""
+        """浏览器是否还能用（供守护进程判断是否重启）"""
         try:
-            return not self.ctx.browser.is_connected() is False and self.page is not None
+            self.page.evaluate("1+1")
+            return True
         except Exception:
-            try:
-                self.page.evaluate("1+1")
-                return True
-            except Exception:
-                return False
-
-    def close(self):
-        try:
-            self.ctx.close()
-        except Exception:
-            pass
-        try:
-            self._pw.stop()
-        except Exception:
-            pass
+            return False
 
     # ---------- 页面解析 ----------
     def _articles(self):
